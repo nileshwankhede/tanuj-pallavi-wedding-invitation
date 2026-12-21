@@ -168,6 +168,28 @@
   .burst-petal{position:absolute;left:50%;top:50%;border-radius:85% 4px 85% 4px;will-change:transform,opacity}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
+  /* Scratch-to-reveal layer over every photo */
+  .scratch-photo{cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  .scratch-photo:focus-visible{outline:3px solid rgba(185,138,47,.75);outline-offset:3px}
+  .scratch-photo.photo-revealed{cursor:default}
+  .photo-scratch-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;
+    touch-action:pan-y;transition:opacity .85s ease}
+  .scratch-photo.photo-revealed .photo-scratch-canvas{opacity:0;pointer-events:none}
+  .photo-scratch-hint{position:absolute;left:50%;top:50%;z-index:6;pointer-events:none;white-space:nowrap;
+    transform:translate(-50%,-50%);
+    font-size:12.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#f3d98b;
+    background:rgba(20,56,42,.84);border:1px solid rgba(217,180,92,.75);border-radius:999px;
+    padding:9px 16px;box-shadow:0 8px 20px rgba(20,56,42,.35),inset 0 1px 0 rgba(255,255,255,.18);
+    backdrop-filter:blur(3px);transition:opacity .45s ease;
+    animation:hintPulse 2.2s ease-in-out infinite}
+  .arch .photo-scratch-hint{font-size:10.5px;letter-spacing:.12em;padding:9px 14px;max-width:94%;
+    text-align:center;line-height:1.65;border-radius:20px}
+  .photo-scratch-hint .hint-br{display:none}
+  .arch .photo-scratch-hint .hint-br{display:block}
+  .photo-scratch-hint.gone{opacity:0;animation:none}
+  @keyframes hintPulse{0%,100%{transform:translate(-50%,-50%) scale(1)}50%{transform:translate(-50%,-50%) scale(1.055)}}
+  .scratch-photo .burst-layer{z-index:7}
+
   .events{padding-top:6px}
   .event-card{background:linear-gradient(180deg,#fffef9,var(--paper));border:1.5px solid var(--gold-soft);border-radius:24px;
     padding:34px 22px 30px;margin-top:26px;box-shadow:0 20px 42px rgba(20,56,42,.14),inset 0 0 0 5px var(--paper),inset 0 0 0 6px rgba(185,138,47,.28);position:relative;overflow:hidden;
@@ -297,8 +319,9 @@
   .event-card.reveal.in{transition:opacity .6s ease,transform .5s cubic-bezier(.22,.8,.3,1),filter .6s ease,box-shadow .5s ease}
   @media (prefers-reduced-motion:reduce){
     .heart,.tap-open,.env-card,.env-seal,.arch img,.event-photo img,.names .amp,.brand-name,.cd-num.pop,.share-btn,.share-credit,
-    .scratch-under .s-heart,.scratch-wrap.revealed .scratch-under{animation:none}
-    #scratchCanvas{transition:none}
+    .scratch-under .s-heart,.scratch-wrap.revealed .scratch-under,.photo-scratch-hint{animation:none}
+    #scratchCanvas,.photo-scratch-canvas{transition:none}
+    .photo-scratch-canvas,.photo-scratch-hint{display:none}
     .reveal,.countdown .cd-box,.hero .atta,.hero .dear-guest,.hero .cordially,.hero .divider,.hero .photos,.hero .names,.hero .hero-date,.share-btn,.share-credit{
       opacity:1;transform:none;filter:none;transition:none}
     .petal{display:none}
@@ -889,6 +912,255 @@
     canvas.addEventListener('pointercancel', endScratch);
     wrap.addEventListener('keydown', function(e){
       if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); reveal(); }
+    });
+  })();
+
+  /* ---- Scratch to Reveal on every photo (groom, bride, Haldi, Wedding, Reception) ---- */
+  (function(){
+    var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(reduced) return; /* photos show directly */
+    var photos = document.querySelectorAll('.arch, .event-photo');
+    photos.forEach(function(wrap){
+      var img = wrap.querySelector('img');
+      if(!img) return;
+
+      var canvas = document.createElement('canvas');
+      canvas.className = 'photo-scratch-canvas';
+      canvas.setAttribute('aria-hidden', 'true');
+      var hint = document.createElement('span');
+      hint.className = 'photo-scratch-hint';
+      hint.setAttribute('aria-hidden', 'true');
+      hint.innerHTML = '✦ Scratch<br class="hint-br"> to Reveal ✦';
+      var burstLayer = document.createElement('div');
+      burstLayer.className = 'burst-layer';
+      burstLayer.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(canvas);
+      wrap.appendChild(hint);
+      wrap.appendChild(burstLayer);
+      wrap.classList.add('scratch-photo');
+      /* Keyboard access only once the envelope is open and the photos are visible */
+      function enableKeyboard(){
+        if(revealed) return;
+        wrap.setAttribute('tabindex', '0');
+        wrap.setAttribute('role', 'button');
+        wrap.setAttribute('aria-label',
+          'Golden scratch layer over a photo. Scratch with your finger or mouse, or press Enter, to reveal: ' + (img.alt || 'photo'));
+      }
+      if(document.body.classList.contains('opened')){
+        enableKeyboard();
+      } else {
+        var envEl = document.getElementById('envelope');
+        if(envEl){
+          envEl.addEventListener('click', function(){ setTimeout(enableKeyboard, 900); }, {once: true});
+        } else {
+          enableKeyboard();
+        }
+      }
+
+      var ctx = canvas.getContext('2d');
+      var scaleF = 1, brush = 44, started = false, revealed = false,
+          scratching = false, last = null, lastCheck = 0;
+
+      function drawFoil(){
+        var w = canvas.width, h = canvas.height, u = scaleF, i;
+        var g = ctx.createLinearGradient(0, 0, w, h);
+        g.addColorStop(0, '#e8c877'); g.addColorStop(.32, '#c49a3a');
+        g.addColorStop(.55, '#f3d98b'); g.addColorStop(.78, '#b98a2f'); g.addColorStop(1, '#e3c478');
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+        var sheen = ctx.createLinearGradient(0, 0, w, 0);
+        sheen.addColorStop(0, 'rgba(255,248,220,0)'); sheen.addColorStop(.45, 'rgba(255,248,220,.28)');
+        sheen.addColorStop(.6, 'rgba(255,248,220,0)');
+        ctx.fillStyle = sheen; ctx.fillRect(0, 0, w, h);
+
+        /* soft petals scattered in the foil */
+        var petalFills = ['rgba(246,168,198,.20)','rgba(255,255,255,.18)','rgba(229,107,159,.14)'];
+        for(i = 0; i < 20; i++){
+          var px = Math.random() * w, py = Math.random() * h, ps = (8 + Math.random() * 10) * u;
+          ctx.save(); ctx.translate(px, py); ctx.rotate(Math.random() * 6.2832);
+          ctx.beginPath();
+          ctx.moveTo(0, -ps);
+          ctx.bezierCurveTo(ps * .85, -ps * .45, ps * .7, ps * .7, 0, ps);
+          ctx.bezierCurveTo(-ps * .7, ps * .7, -ps * .85, -ps * .45, 0, -ps);
+          ctx.fillStyle = petalFills[Math.floor(Math.random() * petalFills.length)];
+          ctx.fill(); ctx.restore();
+        }
+        /* sparkle dust, like the Save-the-Date card */
+        var dots = Math.round(260 * (w * h) / (800 * 940)) + 90;
+        for(i = 0; i < dots; i++){
+          ctx.beginPath();
+          ctx.arc(Math.random() * w, Math.random() * h, (Math.random() * 1.6 + .5) * u, 0, 6.2832);
+          ctx.fillStyle = Math.random() < .6 ? 'rgba(255,248,220,.5)' : 'rgba(120,88,20,.20)';
+          ctx.fill();
+        }
+        /* four-point sparkles */
+        for(i = 0; i < 24; i++){
+          var sx = Math.random() * w, sy = Math.random() * h, ss = (4 + Math.random() * 6) * u;
+          ctx.save(); ctx.translate(sx, sy); ctx.rotate(Math.random() * 3.1416);
+          ctx.beginPath();
+          ctx.moveTo(0, -ss); ctx.quadraticCurveTo(ss * .16, -ss * .16, ss, 0);
+          ctx.quadraticCurveTo(ss * .16, ss * .16, 0, ss);
+          ctx.quadraticCurveTo(-ss * .16, ss * .16, -ss, 0);
+          ctx.quadraticCurveTo(-ss * .16, -ss * .16, 0, -ss);
+          ctx.fillStyle = 'rgba(255,248,220,.8)';
+          ctx.fill(); ctx.restore();
+        }
+        /* inner border following the arch shape */
+        ctx.strokeStyle = 'rgba(20,56,42,.38)'; ctx.lineWidth = 1.6 * u;
+        var inset = 10 * u;
+        ctx.beginPath();
+        if(ctx.roundRect){
+          try{
+            ctx.roundRect(inset, inset, w - inset * 2, h - inset * 2,
+              [Math.max(0, w / 2 - inset), Math.max(0, w / 2 - inset), 10 * u, 10 * u]);
+          }catch(e){ ctx.rect(inset, inset, w - inset * 2, h - inset * 2); }
+        } else {
+          ctx.rect(inset, inset, w - inset * 2, h - inset * 2);
+        }
+        ctx.stroke();
+      }
+
+      function sizeCanvas(preserve){
+        var rect = wrap.getBoundingClientRect();
+        if(rect.width < 10 || rect.height < 10) return;
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        var nw = Math.round(rect.width * dpr), nh = Math.round(rect.height * dpr);
+        if(nw === canvas.width && nh === canvas.height && scaleF === dpr) return;
+        var copy = null;
+        if(preserve && canvas.width > 0){
+          copy = document.createElement('canvas');
+          copy.width = canvas.width; copy.height = canvas.height;
+          copy.getContext('2d').drawImage(canvas, 0, 0);
+        }
+        canvas.width = nw; canvas.height = nh;
+        scaleF = dpr;
+        brush = Math.max(36, Math.min(56, rect.width * 0.15)) * dpr;
+        if(copy){
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(copy, 0, 0, nw, nh);
+        } else {
+          drawFoil();
+        }
+      }
+      sizeCanvas(false);
+
+      var resizeTimer = null;
+      window.addEventListener('resize', function(){
+        if(revealed) return;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function(){ sizeCanvas(started); }, 200);
+      });
+
+      function pos(e){
+        var rect = canvas.getBoundingClientRect();
+        return {
+          x: (e.clientX - rect.left) / rect.width * canvas.width,
+          y: (e.clientY - rect.top) / rect.height * canvas.height
+        };
+      }
+      function eraseDot(p){
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.beginPath(); ctx.arc(p.x, p.y, brush / 2, 0, 6.2832); ctx.fill();
+      }
+      function eraseLine(a, b){
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.lineWidth = brush; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+
+      var probe = document.createElement('canvas');
+      var pctx = probe.getContext('2d', {willReadFrequently: true});
+      function checkProgress(force){
+        if(revealed) return;
+        var now = Date.now();
+        if(!force && now - lastCheck < 130) return;
+        lastCheck = now;
+        var pw = 72, ph = Math.max(24, Math.round(72 * canvas.height / canvas.width));
+        probe.width = pw; probe.height = ph;
+        pctx.clearRect(0, 0, pw, ph);
+        pctx.drawImage(canvas, 0, 0, pw, ph);
+        var data;
+        try{ data = pctx.getImageData(0, 0, pw, ph).data; }catch(e){ return; }
+        var clear = 0, total = pw * ph;
+        for(var i = 3; i < data.length; i += 4){ if(data[i] < 40) clear++; }
+        /* 0.42 of the rectangle is ~45% of the visible arch (top corners are clipped) */
+        if(clear / total > 0.42) reveal();
+      }
+
+      function burst(){
+        var fills = [
+          'radial-gradient(circle at 35% 35%,#ffe3ee,#f6a8c6 68%,#e56b9f)',
+          'radial-gradient(circle at 35% 35%,#fdf0cd,#e8c877 68%,#c49a3a)',
+          'radial-gradient(circle at 35% 35%,#ffffff,#f7e8ee 70%,#eccdd9)'
+        ];
+        var spread = Math.max(70, wrap.getBoundingClientRect().width * 0.48);
+        for(var i = 0; i < 26; i++){
+          var p = document.createElement('span');
+          p.className = 'burst-petal';
+          var size = 7 + Math.random() * 8;
+          p.style.width = size + 'px'; p.style.height = (size * 1.15) + 'px';
+          p.style.background = fills[Math.floor(Math.random() * fills.length)];
+          burstLayer.appendChild(p);
+          var dx = (Math.random() * 2 - 1) * spread;
+          var dy = -50 - Math.random() * 120;
+          var rot = (Math.random() * 2 - 1) * 420;
+          var anim = p.animate([
+            {transform: 'translate(-50%,-50%) scale(.5) rotate(0deg)', opacity: 1},
+            {transform: 'translate(calc(-50% + ' + (dx * .82) + 'px), calc(-50% + ' + dy + 'px)) scale(1) rotate(' + (rot * .6) + 'deg)', opacity: 1, offset: .55},
+            {transform: 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + (dy + 150) + 'px)) scale(.92) rotate(' + rot + 'deg)', opacity: 0}
+          ], {duration: 1000 + Math.random() * 550, easing: 'cubic-bezier(.17,.67,.35,1)'});
+          anim.onfinish = (function(el){ return function(){ el.remove(); }; })(p);
+        }
+      }
+
+      function reveal(){
+        if(revealed) return;
+        revealed = true; scratching = false;
+        wrap.classList.add('photo-revealed');
+        hint.classList.add('gone');
+        wrap.removeAttribute('tabindex');
+        wrap.removeAttribute('role');
+        wrap.removeAttribute('aria-label');
+        burst();
+        setTimeout(function(){
+          if(canvas.parentNode) canvas.remove();
+          if(hint.parentNode) hint.remove();
+          if(burstLayer.parentNode) burstLayer.remove();
+        }, 1750);
+      }
+
+      /* touch-action:pan-y on the canvas lets vertical swipes scroll the page;
+         horizontal/diagonal finger strokes (and any mouse drag) scratch. */
+      canvas.addEventListener('pointerdown', function(e){
+        if(revealed) return;
+        if(e.pointerType === 'mouse') e.preventDefault();
+        scratching = true; started = true;
+        hint.classList.add('gone');
+        try{ canvas.setPointerCapture(e.pointerId); }catch(err){}
+        last = pos(e); eraseDot(last);
+      });
+      canvas.addEventListener('pointermove', function(e){
+        if(!scratching || revealed) return;
+        if(e.pointerType === 'mouse') e.preventDefault();
+        var events = (e.getCoalescedEvents && e.getCoalescedEvents()) || [e];
+        if(!events.length) events = [e];
+        for(var i = 0; i < events.length; i++){
+          var p = pos(events[i]);
+          eraseLine(last, p);
+          last = p;
+        }
+        checkProgress(false);
+      });
+      function endScratch(){
+        if(!scratching) return;
+        scratching = false; last = null;
+        checkProgress(true);
+      }
+      canvas.addEventListener('pointerup', endScratch);
+      canvas.addEventListener('pointercancel', endScratch);
+      wrap.addEventListener('keydown', function(e){
+        if(!revealed && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); reveal(); }
+      });
     });
   })();
 
