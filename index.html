@@ -20,7 +20,9 @@
   *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   ::selection{background:rgba(217,180,92,.45);color:var(--green-deep)}
   img{-webkit-user-drag:none;user-select:none}
-  html{scroll-behavior:smooth}
+  html{scroll-behavior:smooth;overscroll-behavior-y:none}
+  /* While a finger is scratching, the page must not move at all */
+  html.scratching,html.scratching body{overscroll-behavior:none}
   body{
     font-family:'Jost',sans-serif;color:var(--ink);background:#eef0e2;
     background-image:radial-gradient(circle at 15% 8%,#f6efdb 0,transparent 55%),radial-gradient(circle at 88% 92%,#e2ecd9 0,transparent 52%);
@@ -157,7 +159,8 @@
   .save-date{font-family:'Cormorant Garamond',serif;font-size:clamp(31px,9vw,42px);font-weight:600;color:#f3d98b;line-height:1.15;
     text-shadow:0 2px 12px rgba(0,0,0,.35)}
   .save-sub{font-size:12px;font-weight:500;letter-spacing:.3em;text-indent:.3em;color:#d8e4d2;margin-top:7px}
-  #scratchCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;transition:opacity .85s ease}
+  #scratchCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;overscroll-behavior:none;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:opacity .85s ease}
   .scratch-wrap.revealed{cursor:default}
   .scratch-wrap.revealed #scratchCanvas{opacity:0;pointer-events:none}
   .scratch-wrap.revealed .scratch-under{animation:savePop .75s cubic-bezier(.22,.8,.3,1)}
@@ -173,7 +176,10 @@
   .scratch-photo:focus-visible{outline:3px solid rgba(185,138,47,.75);outline-offset:3px}
   .scratch-photo.photo-revealed{cursor:default}
   .photo-scratch-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;
-    touch-action:pan-y;transition:opacity .85s ease}
+    touch-action:none;overscroll-behavior:none;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:opacity .85s ease}
+  /* Keep the photo perfectly still until it is revealed, then the slow zoom resumes */
+  .scratch-photo:not(.photo-revealed) img{animation-play-state:paused}
   .scratch-photo.photo-revealed .photo-scratch-canvas{opacity:0;pointer-events:none}
   .photo-scratch-hint{position:absolute;left:50%;top:50%;z-index:6;pointer-events:none;white-space:nowrap;
     transform:translate(-50%,-50%);
@@ -764,6 +770,20 @@
     var ctx = canvas.getContext('2d');
     var scaleF = 1, started = false, revealed = false, scratching = false, last = null, lastCheck = 0;
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var scrollLocked = false;
+    function lockScroll(){
+      if(scrollLocked) return; scrollLocked = true;
+      var root = document.documentElement;
+      root.setAttribute('data-scratch-locks', String((parseInt(root.getAttribute('data-scratch-locks') || '0', 10) || 0) + 1));
+      root.classList.add('scratching');
+    }
+    function unlockScroll(){
+      if(!scrollLocked) return; scrollLocked = false;
+      var root = document.documentElement;
+      var n = Math.max(0, (parseInt(root.getAttribute('data-scratch-locks') || '0', 10) || 0) - 1);
+      root.setAttribute('data-scratch-locks', String(n));
+      if(n === 0) root.classList.remove('scratching');
+    }
 
     function drawFoil(){
       var w = canvas.width, h = canvas.height, u = scaleF;
@@ -815,8 +835,9 @@
     }
     var resizeTimer = null;
     window.addEventListener('resize', function(){
+      if(scratching) return; /* never resize/redraw mid-scratch: the foil would jump */
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(function(){ if(!started && !revealed) sizeCanvas(); }, 200);
+      resizeTimer = setTimeout(function(){ if(!started && !revealed && !scratching) sizeCanvas(); }, 200);
     });
 
     function pos(e){
@@ -880,7 +901,7 @@
 
     function reveal(){
       if(revealed) return;
-      revealed = true; scratching = false;
+      revealed = true; scratching = false; unlockScroll();
       wrap.classList.add('revealed');
       sec.classList.add('done');
       wrap.setAttribute('aria-label', 'Save the Date: Sunday, 14 February 2027.');
@@ -891,7 +912,7 @@
     canvas.addEventListener('pointerdown', function(e){
       if(revealed) return;
       e.preventDefault();
-      scratching = true; started = true;
+      scratching = true; started = true; lockScroll();
       try{ canvas.setPointerCapture(e.pointerId); }catch(err){}
       last = pos(e); eraseDot(last);
     });
@@ -904,12 +925,17 @@
       checkProgress(false);
     });
     function endScratch(){
-      if(!scratching) return;
+      if(!scratching){ unlockScroll(); return; }
       scratching = false; last = null;
       checkProgress(true);
+      unlockScroll();
     }
     canvas.addEventListener('pointerup', endScratch);
     canvas.addEventListener('pointercancel', endScratch);
+    /* iOS Safari: stop the page itself from scrolling/bouncing under the finger */
+    canvas.addEventListener('touchstart', function(e){ if(!revealed) e.preventDefault(); }, {passive: false});
+    canvas.addEventListener('touchmove', function(e){ if(scratching) e.preventDefault(); }, {passive: false});
+    canvas.addEventListener('contextmenu', function(e){ e.preventDefault(); });
     wrap.addEventListener('keydown', function(e){
       if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); reveal(); }
     });
@@ -960,6 +986,20 @@
       var ctx = canvas.getContext('2d');
       var scaleF = 1, brush = 44, started = false, revealed = false,
           scratching = false, last = null, lastCheck = 0;
+      var scrollLocked = false;
+      function lockScroll(){
+        if(scrollLocked) return; scrollLocked = true;
+        var root = document.documentElement;
+        root.setAttribute('data-scratch-locks', String((parseInt(root.getAttribute('data-scratch-locks') || '0', 10) || 0) + 1));
+        root.classList.add('scratching');
+      }
+      function unlockScroll(){
+        if(!scrollLocked) return; scrollLocked = false;
+        var root = document.documentElement;
+        var n = Math.max(0, (parseInt(root.getAttribute('data-scratch-locks') || '0', 10) || 0) - 1);
+        root.setAttribute('data-scratch-locks', String(n));
+        if(n === 0) root.classList.remove('scratching');
+      }
 
       function drawFoil(){
         var w = canvas.width, h = canvas.height, u = scaleF, i;
@@ -1046,9 +1086,9 @@
 
       var resizeTimer = null;
       window.addEventListener('resize', function(){
-        if(revealed) return;
+        if(revealed || scratching) return; /* never resize/redraw mid-scratch: the foil would jump */
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(function(){ sizeCanvas(started); }, 200);
+        resizeTimer = setTimeout(function(){ if(!scratching) sizeCanvas(started); }, 200);
       });
 
       function pos(e){
@@ -1115,7 +1155,7 @@
 
       function reveal(){
         if(revealed) return;
-        revealed = true; scratching = false;
+        revealed = true; scratching = false; unlockScroll();
         wrap.classList.add('photo-revealed');
         hint.classList.add('gone');
         wrap.removeAttribute('tabindex');
@@ -1129,19 +1169,20 @@
         }, 1750);
       }
 
-      /* touch-action:pan-y on the canvas lets vertical swipes scroll the page;
-         horizontal/diagonal finger strokes (and any mouse drag) scratch. */
+      /* touch-action:none on the canvas: while scratching, the finger only
+         scratches — the page behind stays perfectly still in every direction.
+         To scroll past an unrevealed photo, swipe from outside the photo. */
       canvas.addEventListener('pointerdown', function(e){
         if(revealed) return;
-        if(e.pointerType === 'mouse') e.preventDefault();
-        scratching = true; started = true;
+        e.preventDefault();
+        scratching = true; started = true; lockScroll();
         hint.classList.add('gone');
         try{ canvas.setPointerCapture(e.pointerId); }catch(err){}
         last = pos(e); eraseDot(last);
       });
       canvas.addEventListener('pointermove', function(e){
         if(!scratching || revealed) return;
-        if(e.pointerType === 'mouse') e.preventDefault();
+        e.preventDefault();
         var events = (e.getCoalescedEvents && e.getCoalescedEvents()) || [e];
         if(!events.length) events = [e];
         for(var i = 0; i < events.length; i++){
@@ -1152,12 +1193,17 @@
         checkProgress(false);
       });
       function endScratch(){
-        if(!scratching) return;
+        if(!scratching){ unlockScroll(); return; }
         scratching = false; last = null;
         checkProgress(true);
+        unlockScroll();
       }
       canvas.addEventListener('pointerup', endScratch);
       canvas.addEventListener('pointercancel', endScratch);
+      /* iOS Safari: stop the page itself from scrolling/bouncing under the finger */
+      canvas.addEventListener('touchstart', function(e){ if(!revealed) e.preventDefault(); }, {passive: false});
+      canvas.addEventListener('touchmove', function(e){ if(scratching) e.preventDefault(); }, {passive: false});
+      canvas.addEventListener('contextmenu', function(e){ e.preventDefault(); });
       wrap.addEventListener('keydown', function(e){
         if(!revealed && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); reveal(); }
       });
